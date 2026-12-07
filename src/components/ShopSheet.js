@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Sheet, T, GhostButton } from './ui';
 import Planet from './Planet';
 import { COLORS, FONTS } from '../game/constants';
-import { PRODUCTS, PRO_PERKS, hasNoAds, hasSkin } from '../game/products';
+import { PRODUCTS, PRO_PERKS, PRO_PLANS, PRO_TERMS, hasNoAds, hasSkin } from '../game/products';
 import { SKINS, SKIN_ORDER } from '../game/skins';
 import { loadCatalog, purchase, restorePurchases, storeMode, presentProPaywall, presentCustomerCenter } from '../services/iap';
 import { showRewardedAd, useAdsStatus } from '../services/ads';
@@ -110,7 +110,7 @@ export default function ShopSheet({ visible, onClose, toast }) {
       {mode === 'test' && (
         <View style={styles.notice}><T kind="dim">RevenueCat Test Store: purchases go through RevenueCat but nobody is charged (development builds only).</T></View>
       )}
-      <ProCard profile={profile} busy={busy === 'pro'} onGoPro={goPro} onManage={manage} />
+      <ProCard profile={profile} catalog={catalog} busy={busy === 'pro'} onGoPro={goPro} onManage={manage} />
 
       {mode === 'demo' && (
         <View style={styles.notice}><T kind="dim">Demo shop: purchases here are free and only for trying the game out. Real purchases are in the iOS and Android app.</T></View>
@@ -201,7 +201,7 @@ export default function ShopSheet({ visible, onClose, toast }) {
   );
 }
 
-function ProCard({ profile, busy, onGoPro, onManage }) {
+function ProCard({ profile, catalog, busy, onGoPro, onManage }) {
   const pro = !!profile.isPro;
   const renew = profile.proExpires
     ? `${profile.proWillRenew ? 'Renews' : 'Ends'} ${new Date(profile.proExpires).toLocaleDateString()}`
@@ -212,7 +212,7 @@ function ProCard({ profile, busy, onGoPro, onManage }) {
         <Planet tier={7} size={56} />
         <View style={{ flex: 1 }}>
           <Text style={styles.proTitle}>NOVA STACK PRO</Text>
-          <Text style={styles.proSub}>{pro ? `Active · ${renew}` : 'Monthly, yearly or lifetime'}</Text>
+          <Text style={styles.proSub}>{pro ? `Active · ${renew}` : 'Choose a plan below'}</Text>
         </View>
       </View>
       <View style={{ marginTop: 10, gap: 4 }}>
@@ -220,6 +220,21 @@ function ProCard({ profile, busy, onGoPro, onManage }) {
           <Text key={perk} style={styles.proPerk}>{pro ? '✓' : '✦'}  {perk}</Text>
         ))}
       </View>
+
+      {!pro && (
+        <View style={styles.proPlans}>
+          {PRO_PLANS.map((plan) => (
+            <View key={plan.id} style={styles.proPlanRow}>
+              <Text style={styles.proPlanName}>
+                {plan.name}{plan.note ? `  ·  ${plan.note}` : ''}
+              </Text>
+              <Text style={styles.proPlanPrice}>
+                {(catalog && catalog[plan.id] && catalog[plan.id].priceString) || plan.fallbackPrice}{plan.per}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={pro ? 'Manage subscription' : 'See Nova Stack Pro plans'}
@@ -227,8 +242,19 @@ function ProCard({ profile, busy, onGoPro, onManage }) {
         disabled={busy}
         style={({ pressed }) => [styles.proBtn, pro && styles.proBtnManage, pressed && { transform: [{ scale: 0.97 }] }]}
       >
-        {busy ? <ActivityIndicator color="#2B1E6E" /> : <Text style={[styles.proBtnText, pro && { color: COLORS.text }]}>{pro ? 'Manage subscription' : 'See plans'}</Text>}
+        {busy ? <ActivityIndicator color="#2B1E6E" /> : <Text style={[styles.proBtnText, pro && { color: COLORS.text }]}>{pro ? 'Manage subscription' : 'Continue'}</Text>}
       </Pressable>
+      {!pro && <Text style={styles.proTerms}>{PRO_TERMS}</Text>}
+      {!pro && (
+        <View style={styles.proLegal}>
+          {!isPlaceholder(CONFIG.links.termsOfUse) && (
+            <Text style={styles.proLink} onPress={() => Linking.openURL(CONFIG.links.termsOfUse)}>Terms of Use</Text>
+          )}
+          {!isPlaceholder(CONFIG.links.privacyPolicy) && (
+            <Text style={styles.proLink} onPress={() => Linking.openURL(CONFIG.links.privacyPolicy)}>Privacy Policy</Text>
+          )}
+        </View>
+      )}
     </LinearGradient>
   );
 }
@@ -267,6 +293,13 @@ const styles = StyleSheet.create({
   proBtn: { marginTop: 12, backgroundColor: COLORS.gold, borderRadius: 12, paddingVertical: 11, alignItems: 'center' },
   proBtnManage: { backgroundColor: 'rgba(255,255,255,0.12)' },
   proBtnText: { fontFamily: FONTS.display, fontSize: 14, color: '#2B1E6E', letterSpacing: 1 },
+  proPlans: { marginTop: 12, gap: 1, backgroundColor: 'rgba(0,0,0,0.22)', borderRadius: 12, overflow: 'hidden' },
+  proPlanRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 11, paddingVertical: 8 },
+  proPlanName: { fontFamily: FONTS.bodyBold, fontSize: 13, color: 'rgba(255,255,255,0.92)' },
+  proPlanPrice: { fontFamily: FONTS.bodyBlack, fontSize: 13, color: '#fff' },
+  proTerms: { fontFamily: FONTS.body, fontSize: 10.5, lineHeight: 14, color: 'rgba(255,255,255,0.72)', marginTop: 10 },
+  proLegal: { flexDirection: 'row', justifyContent: 'center', gap: 16, marginTop: 8 },
+  proLink: { fontFamily: FONTS.body, fontSize: 11, color: 'rgba(255,255,255,0.85)', textDecorationLine: 'underline' },
   featured: { borderRadius: 20, padding: 14, overflow: 'hidden' },
   featuredBadge: { position: 'absolute', top: 10, right: 10, backgroundColor: '#FFE14D', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
   featuredBadgeText: { fontFamily: FONTS.bodyBlack, fontSize: 10, color: '#3A1A00', letterSpacing: 1 },
