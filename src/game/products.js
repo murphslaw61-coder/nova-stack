@@ -42,6 +42,23 @@ export const productById = (id) => PRODUCTS.find((p) => p.id === id);
 export const PRO_ENTITLEMENT = 'nova_stack_pro';
 export const PRO_PERKS = ['No ads, ever', 'Every planet skin', '+1 of every power-up each day'];
 
+// The plans behind Nova Stack Pro, in the order they are shown. `fallbackPrice`
+// is only used if the store has not returned live pricing yet; it must match
+// the prices configured in App Store Connect / Google Play.
+// Apple Guideline 3.1.2(c) requires the title, length and price of each
+// auto-renewing plan to be visible before the user is asked to buy.
+export const PRO_PLANS = [
+  { id: 'nova_stack_pro_monthly', name: 'Monthly', period: 'month', per: '/month', fallbackPrice: '$2.99', autoRenews: true },
+  { id: 'nova_stack_pro_yearly', name: 'Yearly', period: 'year', per: '/year', fallbackPrice: '$19.99', autoRenews: true, note: 'Best value' },
+  { id: 'nova_stack_pro_lifetime', name: 'Lifetime', period: null, per: ' one-time', fallbackPrice: '$29.99', autoRenews: false },
+];
+
+// Shown on the Pro card before the paywall opens (Guideline 3.1.2).
+export const PRO_TERMS =
+  'Monthly and yearly plans renew automatically unless auto-renew is turned off at least 24 hours before the period ends. ' +
+  'Your Apple Account is charged at confirmation of purchase and again at each renewal, at the price shown above. ' +
+  'Manage or cancel any time in your Apple Account settings. Lifetime is a one-time purchase and does not renew.';
+
 // Effective perks: one-time purchases never expire; Pro lasts while active.
 export const hasNoAds = (p) => !!(p.adsRemoved || p.isPro);
 export const hasSkin = (p, id) => id === 'cosmic' || p.ownedSkins.includes(id) || !!p.isPro;
