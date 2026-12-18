@@ -16,7 +16,7 @@
 //     added locally, never removed because of a transient network error.
 import { Platform } from 'react-native';
 import { CONFIG, isPlaceholder } from '../config';
-import { PRODUCTS, productById, profilePatchForEntitlements, PRO_ENTITLEMENT, hasSkin } from '../game/products';
+import { PRODUCTS, PRO_PLANS, productById, profilePatchForEntitlements, PRO_ENTITLEMENT, hasSkin } from '../game/products';
 import { updateProfile, getProfile } from './profile';
 import { applyPurchase } from './purchaseEffects';
 
@@ -165,7 +165,7 @@ export async function presentCustomerCenter() {
 // Returns { [productId]: { priceString } } for everything the store knows about.
 export async function loadCatalog() {
   if (simulated) {
-    catalog = Object.fromEntries(PRODUCTS.map((p) => [p.id, { priceString: p.fallbackPrice }]));
+    catalog = Object.fromEntries([...PRODUCTS, ...PRO_PLANS].map((p) => [p.id, { priceString: p.fallbackPrice }]));
     return catalog;
   }
   if (!configured) return {};
@@ -180,10 +180,20 @@ export async function loadCatalog() {
       }
     }
   } catch (e) {}
-  const missing = PRODUCTS.map((p) => p.id).filter((id) => !next[id]);
-  if (missing.length) {
+  // Anything the offering did not cover is fetched directly, so the Pro card
+  // always shows the store's own localized price (Guideline 3.1.2(c)) instead
+  // of the USD fallbacks in products.js. Auto-renewing plans and one-time
+  // products have to be asked for under their own product category.
+  const oneTime = [...PRODUCTS.map((p) => p.id), ...PRO_PLANS.filter((p) => !p.autoRenews).map((p) => p.id)];
+  const renewing = PRO_PLANS.filter((p) => p.autoRenews).map((p) => p.id);
+  for (const [ids, category] of [
+    [oneTime, Purchases.PRODUCT_CATEGORY.NON_SUBSCRIPTION],
+    [renewing, Purchases.PRODUCT_CATEGORY.SUBSCRIPTION],
+  ]) {
+    const missing = ids.filter((id) => !next[id]);
+    if (!missing.length) continue;
     try {
-      const products = await Purchases.getProducts(missing, Purchases.PRODUCT_CATEGORY.NON_SUBSCRIPTION);
+      const products = await Purchases.getProducts(missing, category);
       for (const product of products) next[product.identifier] = { priceString: product.priceString, product };
     } catch (e) {}
   }
