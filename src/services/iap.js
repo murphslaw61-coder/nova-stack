@@ -16,7 +16,7 @@
 //     added locally, never removed because of a transient network error.
 import { Platform } from 'react-native';
 import { CONFIG, isPlaceholder } from '../config';
-import { PRODUCTS, productById, profilePatchForEntitlements, PRO_ENTITLEMENT, hasSkin } from '../game/products';
+import { PRODUCTS, PRO_PLANS, productById, profilePatchForEntitlements, PRO_ENTITLEMENT, hasSkin } from '../game/products';
 import { updateProfile, getProfile } from './profile';
 import { applyPurchase } from './purchaseEffects';
 
@@ -37,6 +37,7 @@ let configured = false;
 let simulated = false;
 let usingTestStore = false;
 let catalog = {}; // productId → { priceString, pkg?, product? }
+let proCatalog = {}; // Nova Stack Pro planId → { priceString, pkg?, product? }
 
 const activeEntitlements = (info) => Object.keys((info && info.entitlements && info.entitlements.active) || {});
 
@@ -115,6 +116,77 @@ export async function getCustomerInfo() {
 // ---------------------------------------------------------------------------
 // Nova Stack Pro: RevenueCat Paywall + Customer Center
 // ---------------------------------------------------------------------------
+
+// Live pricing for the Nova Stack Pro plans.
+//
+// The RevenueCat offering is tried first. If a plan is missing from it — which
+// is what happens while a subscription is still awaiting App Store review — the
+// product is queried directly so the paywall can still show a real price
+// instead of rendering an empty plan list.
+// Returns { [planId]: { priceString, pkg?, product? } }.
+export async function loadProPlans() {
+  if (simulated) {
+    proCatalog = Object.fromEntries(PRO_PLANS.map((p) => [p.id, { priceString: p.fallbackPrice }]));
+    return proCatalog;
+  }
+  if (!configured) return {};
+  const next = {};
+  try {
+    const offerings = await Purchases.getOfferings();
+    const all = [offerings.current, ...Object.values(offerings.all || {})].filter(Boolean);
+    for (const off of all) {
+      for (const pkg of off.availablePackages || []) {
+        const id = pkg.product.identifier;
+        if (!next[id]) next[id] = { priceString: pkg.product.priceString, pkg };
+      }
+    }
+  } catch (e) {}
+  const missing = PRO_PLANS.filter((p) => !next[p.id]);
+  const byCategory = [
+    [missing.filter((p) => p.autoRenews), Purchases.PRODUCT_CATEGORY.SUBSCRIPTION],
+    [missing.filter((p) => !p.autoRenews), Purchases.PRODUCT_CATEGORY.NON_SUBSCRIPTION],
+  ];
+  for (const [plans, category] of byCategory) {
+    if (!plans.length) continue;
+    try {
+      const products = await Purchases.getProducts(plans.map((p) => p.id), category);
+      for (const product of products) next[product.identifier] = { priceString: product.priceString, product };
+    } catch (e) {}
+  }
+  proCatalog = next;
+  return proCatalog;
+}
+
+// Buy one named Nova Stack Pro plan straight from the in-app plan list, so the
+// title, length and price the player tapped are the ones they are charged for.
+// Resolves { success } | { cancelled } | { error }
+export async function purchasePro(planId) {
+  const plan = PRO_PLANS.find((p) => p.id === planId);
+  if (!plan) return { error: 'Unknown plan' };
+  if (simulated) {
+    await new Promise((r) => setTimeout(r, 400));
+    updateProfile((p) => ({ ...p, isPro: true, proExpires: null, proWillRenew: false }));
+    return { success: true, simulated: true };
+  }
+  if (!configured) return { error: 'The store is not available right now.' };
+  let entry = proCatalog[planId];
+  if (!entry) {
+    await loadProPlans();
+    entry = proCatalog[planId];
+  }
+  if (!entry) return { error: 'This plan is not available yet. Please try again later.' };
+  try {
+    const result = entry.pkg
+      ? await Purchases.purchasePackage(entry.pkg)
+      : await Purchases.purchaseStoreProduct(entry.product);
+    if (result && result.customerInfo) applyCustomerInfo(result.customerInfo);
+    else await syncEntitlements();
+    return { success: true };
+  } catch (e) {
+    if (e && e.userCancelled) return { cancelled: true };
+    return { error: (e && e.message) || 'Purchase failed. You have not been charged.' };
+  }
+}
 
 // Shows the paywall configured for the current offering in the RevenueCat
 // dashboard, unless the player already has Pro.

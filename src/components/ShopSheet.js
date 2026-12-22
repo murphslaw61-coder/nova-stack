@@ -6,7 +6,7 @@ import Planet from './Planet';
 import { COLORS, FONTS } from '../game/constants';
 import { PRODUCTS, PRO_PERKS, PRO_PLANS, PRO_TERMS, hasNoAds, hasSkin } from '../game/products';
 import { SKINS, SKIN_ORDER } from '../game/skins';
-import { loadCatalog, purchase, restorePurchases, storeMode, presentProPaywall, presentCustomerCenter } from '../services/iap';
+import { loadCatalog, loadProPlans, purchase, purchasePro, restorePurchases, storeMode, presentCustomerCenter } from '../services/iap';
 import { showRewardedAd, useAdsStatus } from '../services/ads';
 import { useProfile, updateProfile, grantItems } from '../services/profile';
 import { CONFIG, isPlaceholder } from '../config';
@@ -22,13 +22,16 @@ export default function ShopSheet({ visible, onClose, toast }) {
   const profile = useProfile();
   const ads = useAdsStatus();
   const [catalog, setCatalog] = useState(null);
+  const [proPlans, setProPlans] = useState(null);
   const [busy, setBusy] = useState(null);
 
   useEffect(() => {
     if (!visible) return;
     let live = true;
     setCatalog(null);
+    setProPlans(null);
     loadCatalog().then((c) => live && setCatalog(c));
+    loadProPlans().then((p) => live && setProPlans(p));
     return () => { live = false; };
   }, [visible]);
 
@@ -36,19 +39,19 @@ export default function ShopSheet({ visible, onClose, toast }) {
   const today = dateKey();
   const freeUsed = profile.freeRewardDate === today ? profile.freeRewardCount || 0 : 0;
 
-  const goPro = async () => {
+  // Each plan is bought from the card itself, so the name, length and price the
+  // player tapped are exactly what Apple's purchase sheet then confirms.
+  const buyPlan = async (plan) => {
     if (busy) return;
-    setBusy('pro');
-    const res = await presentProPaywall();
+    setBusy(plan.id);
+    const res = await purchasePro(plan.id);
     setBusy(null);
-    if (res.result === 'purchased' || res.result === 'restored') {
+    if (res.success) {
       sfx.unlock();
       haptic.success();
-      toast(res.result === 'restored' ? 'Nova Stack Pro restored' : `Welcome to Nova Stack Pro${res.demo ? ' (demo)' : ''}!`);
-    } else if (res.result === 'already_pro') {
-      toast('You already have Nova Stack Pro');
-    } else if (res.result === 'error') {
-      toast(res.error);
+      toast(`Welcome to Nova Stack Pro${res.simulated || res.demo ? ' (demo)' : ''}!`);
+    } else if (!res.cancelled) {
+      toast(res.error || 'Purchase failed');
     }
   };
   const manage = async () => {
@@ -110,7 +113,7 @@ export default function ShopSheet({ visible, onClose, toast }) {
       {mode === 'test' && (
         <View style={styles.notice}><T kind="dim">RevenueCat Test Store: purchases go through RevenueCat but nobody is charged (development builds only).</T></View>
       )}
-      <ProCard profile={profile} catalog={catalog} busy={busy === 'pro'} onGoPro={goPro} onManage={manage} />
+      <ProCard profile={profile} proPlans={proPlans} busyPlan={busy} onBuyPlan={buyPlan} onManage={manage} />
 
       {mode === 'demo' && (
         <View style={styles.notice}><T kind="dim">Demo shop: purchases here are free and only for trying the game out. Real purchases are in the iOS and Android app.</T></View>
@@ -201,7 +204,12 @@ export default function ShopSheet({ visible, onClose, toast }) {
   );
 }
 
-function ProCard({ profile, catalog, busy, onGoPro, onManage }) {
+// Nova Stack Pro. Apple Guideline 3.1.2(c) requires the title, length and price
+// of every auto-renewing plan, plus what the subscription includes, to be on
+// screen before the player is asked to buy. Every one of those is rendered
+// here from the local catalog, so the card can never come up empty — even if
+// the store is slow, offline, or a product is still awaiting review.
+function ProCard({ profile, proPlans, busyPlan, onBuyPlan, onManage }) {
   const pro = !!profile.isPro;
   const renew = profile.proExpires
     ? `${profile.proWillRenew ? 'Renews' : 'Ends'} ${new Date(profile.proExpires).toLocaleDateString()}`
@@ -212,7 +220,7 @@ function ProCard({ profile, catalog, busy, onGoPro, onManage }) {
         <Planet tier={7} size={56} />
         <View style={{ flex: 1 }}>
           <Text style={styles.proTitle}>NOVA STACK PRO</Text>
-          <Text style={styles.proSub}>{pro ? `Active · ${renew}` : 'Choose a plan below'}</Text>
+          <Text style={styles.proSub}>{pro ? `Active · ${renew}` : 'Every plan below includes:'}</Text>
         </View>
       </View>
       <View style={{ marginTop: 10, gap: 4 }}>
@@ -221,39 +229,53 @@ function ProCard({ profile, catalog, busy, onGoPro, onManage }) {
         ))}
       </View>
 
-      {!pro && (
-        <View style={styles.proPlans}>
-          {PRO_PLANS.map((plan) => (
-            <View key={plan.id} style={styles.proPlanRow}>
-              <Text style={styles.proPlanName}>
-                {plan.name}{plan.note ? `  ·  ${plan.note}` : ''}
-              </Text>
-              <Text style={styles.proPlanPrice}>
-                {(catalog && catalog[plan.id] && catalog[plan.id].priceString) || plan.fallbackPrice}{plan.per}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={pro ? 'Manage subscription' : 'See Nova Stack Pro plans'}
-        onPress={pro ? onManage : onGoPro}
-        disabled={busy}
-        style={({ pressed }) => [styles.proBtn, pro && styles.proBtnManage, pressed && { transform: [{ scale: 0.97 }] }]}
-      >
-        {busy ? <ActivityIndicator color="#2B1E6E" /> : <Text style={[styles.proBtnText, pro && { color: COLORS.text }]}>{pro ? 'Manage subscription' : 'Continue'}</Text>}
-      </Pressable>
-      {!pro && <Text style={styles.proTerms}>{PRO_TERMS}</Text>}
-      {!pro && (
-        <View style={styles.proLegal}>
-          {!isPlaceholder(CONFIG.links.termsOfUse) && (
-            <Text style={styles.proLink} onPress={() => Linking.openURL(CONFIG.links.termsOfUse)}>Terms of Use</Text>
-          )}
-          {!isPlaceholder(CONFIG.links.privacyPolicy) && (
-            <Text style={styles.proLink} onPress={() => Linking.openURL(CONFIG.links.privacyPolicy)}>Privacy Policy</Text>
-          )}
-        </View>
+      {pro ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Manage subscription"
+          onPress={onManage}
+          style={({ pressed }) => [styles.proBtn, styles.proBtnManage, pressed && { transform: [{ scale: 0.97 }] }]}
+        >
+          <Text style={[styles.proBtnText, { color: COLORS.text }]}>Manage subscription</Text>
+        </Pressable>
+      ) : (
+        <>
+          <View style={styles.proPlans}>
+            {PRO_PLANS.map((plan) => {
+              const price = (proPlans && proPlans[plan.id] && proPlans[plan.id].priceString) || plan.fallbackPrice;
+              const length = plan.autoRenews
+                ? `Auto-renews every ${plan.period} until cancelled`
+                : 'One-time purchase · never renews';
+              return (
+                <Pressable
+                  key={plan.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${plan.name}, ${price}${plan.per}, ${length}`}
+                  disabled={!!busyPlan}
+                  onPress={() => onBuyPlan(plan)}
+                  style={({ pressed }) => [styles.proPlanRow, pressed && { backgroundColor: 'rgba(255,255,255,0.1)' }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.proPlanName}>{plan.name}{plan.note ? `  ·  ${plan.note}` : ''}</Text>
+                    <Text style={styles.proPlanLength}>{length}</Text>
+                  </View>
+                  {busyPlan === plan.id
+                    ? <ActivityIndicator color="#fff" />
+                    : <Text style={styles.proPlanPrice}>{price}{plan.per}</Text>}
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.proTerms}>{PRO_TERMS}</Text>
+          <View style={styles.proLegal}>
+            {!isPlaceholder(CONFIG.links.termsOfUse) && (
+              <Text style={styles.proLink} onPress={() => Linking.openURL(CONFIG.links.termsOfUse)}>Terms of Use</Text>
+            )}
+            {!isPlaceholder(CONFIG.links.privacyPolicy) && (
+              <Text style={styles.proLink} onPress={() => Linking.openURL(CONFIG.links.privacyPolicy)}>Privacy Policy</Text>
+            )}
+          </View>
+        </>
       )}
     </LinearGradient>
   );
@@ -294,8 +316,9 @@ const styles = StyleSheet.create({
   proBtnManage: { backgroundColor: 'rgba(255,255,255,0.12)' },
   proBtnText: { fontFamily: FONTS.display, fontSize: 14, color: '#2B1E6E', letterSpacing: 1 },
   proPlans: { marginTop: 12, gap: 1, backgroundColor: 'rgba(0,0,0,0.22)', borderRadius: 12, overflow: 'hidden' },
-  proPlanRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 11, paddingVertical: 8 },
+  proPlanRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 11, paddingVertical: 10 },
   proPlanName: { fontFamily: FONTS.bodyBold, fontSize: 13, color: 'rgba(255,255,255,0.92)' },
+  proPlanLength: { fontFamily: FONTS.body, fontSize: 10.5, color: 'rgba(255,255,255,0.62)', marginTop: 1 },
   proPlanPrice: { fontFamily: FONTS.bodyBlack, fontSize: 13, color: '#fff' },
   proTerms: { fontFamily: FONTS.body, fontSize: 10.5, lineHeight: 14, color: 'rgba(255,255,255,0.72)', marginTop: 10 },
   proLegal: { flexDirection: 'row', justifyContent: 'center', gap: 16, marginTop: 8 },
